@@ -1,0 +1,46 @@
+spring:
+  application:
+    name: gestion-turnos
+
+  # =========================================================================
+  # 1. CONEXIÓN A BASE DE DATOS (MySQL)
+  # Usa variables de entorno con valores por defecto para desarrollo local
+  # =========================================================================
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/gestion_turnos_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=America/Argentina/Buenos_Aires}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:1234}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  # =========================================================================
+  # 2. CONFIGURACIÓN DE JPA E HIBERNATE
+  # =========================================================================
+  jpa:
+    # 'update' crea y actualiza las tablas automáticamente en desarrollo.
+    # En producción se recomienda cambiar a 'validate' (o usar Flyway/Liquibase).
+    hibernate:
+      ddl-auto: ${DDL_AUTO:update}
+    # Muestra en consola las consultas SQL formateadas (útil para depurar N+1)
+    show-sql: ${SHOW_SQL:true}
+    properties:
+      hibernate:
+        format_sql: true
+        # Asegura que las fechas (LocalDateTime) se guarden con zona horaria consistente
+        jdbc:
+          time_zone: America/Argentina/Buenos_Aires
+
+# =========================================================================
+# 3. SEGURIDAD Y TOKENS JWT (Multi-Tenant)
+# =========================================================================
+security:
+  jwt:
+    # Clave secreta codificada en Base64 (mínimo 256 bits / 32 bytes)
+    secret: ${JWT_SECRET:dGVzdC1zZWNyZXQta2V5LXBhcmEtbWljcm8tc2Fhcy10dXJub3MtMjAyNi1zZWd1cmE=}
+    # Tiempo de validez del token de sesión del administrador
+    expiration-hours: ${JWT_EXPIRATION_HOURS:24}
+
+# =========================================================================
+# 4. CONFIGURACIÓN DEL SERVIDOR Y ERRORES RFC 9457
+# =========================================================================
+server:
+  port: ${PORT:8080}
