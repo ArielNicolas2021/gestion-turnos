@@ -20,4 +20,10 @@ public interface ServicioRepository extends JpaRepository<Servicio, Long> {
   Optional<Servicio> findByIdAndComercioId(Long id, Long comercioId);
 
   Optional<Servicio> findByIdAndComercioIdAndActivoTrue(Long id, Long comercioId);
+
+  /**
+   * Lista únicamente los servicios activos de un comercio para mostrarlos
+   * en su página pública de reservas.
+   */
+  List<Servicio> findByComercioIdAndActivoTrueOrderByNombreAsc(Long comercioId);
 }

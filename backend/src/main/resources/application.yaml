@@ -1,6 +1,10 @@
 spring:
   application:
     name: gestion-turnos
+    cors:
+      # En local admite Vite (5173) y Create React App (3000).
+      # En producción (Render), configura la variable CORS_ALLOWED_ORIGINS con tu URL de Netlify.
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
 
   # =========================================================================
   # 1. CONEXIÓN A BASE DE DATOS (MySQL)
@@ -44,3 +48,4 @@ security:
 # =========================================================================
 server:
   port: ${PORT:8080}
+  
