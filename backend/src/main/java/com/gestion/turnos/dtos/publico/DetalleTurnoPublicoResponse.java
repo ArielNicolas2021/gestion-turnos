@@ -1,6 +1,6 @@
 package com.gestion.turnos.dtos.publico;
 
-import com.gestion.turnos.models.TransaccionSena;
+import com.gestion.turnos.models.Transaccion;
 import com.gestion.turnos.models.Turno;
 import com.gestion.turnos.models.enums.EstadoPago;
 import com.gestion.turnos.models.enums.EstadoTurno;
@@ -45,7 +45,7 @@ public record DetalleTurnoPublicoResponse(
    */
   public static DetalleTurnoPublicoResponse fromEntity(
       Turno turno,
-      TransaccionSena transaccion,
+      Transaccion transaccion,
       LocalDateTime ahora) {
     LocalDateTime inicioTurno = LocalDateTime.of(turno.getFecha(), turno.getHoraInicio());
     int horasMinimas = turno.getComercio().getHorasMinimasCancelacion();
@@ -69,7 +69,7 @@ public record DetalleTurnoPublicoResponse(
         && dentroDePlazo
         && !Boolean.TRUE.equals(turno.getReprogramado());
 
-    EstadoPago estadoPagoActual = (transaccion != null) ? transaccion.getEstadoPago() : null;
+    EstadoPago estadoPagoActual = (transaccion != null) ? transaccion.getEstado() : null;
 
     return new DetalleTurnoPublicoResponse(
         turno.getId(),

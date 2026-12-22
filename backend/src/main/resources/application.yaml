@@ -2,10 +2,10 @@ spring:
   application:
     name: gestion-turnos
     cors:
-      # En local admite Vite (5173) y Create React App (3000).
-      # En producción (Render), configura la variable CORS_ALLOWED_ORIGINS con tu URL de Netlify.
       allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
-
+    urls:
+      frontend-base: ${FRONTEND_BASE_URL:http://localhost:5173}
+      backend-base: ${BACKEND_BASE_URL:https://undertook-culminate-rename.ngrok-free.dev}
   # =========================================================================
   # 1. CONEXIÓN A BASE DE DATOS (MySQL)
   # Usa variables de entorno con valores por defecto para desarrollo local
@@ -38,11 +38,11 @@ spring:
 # =========================================================================
 security:
   jwt:
-    # Clave secreta codificada en Base64 (mínimo 256 bits / 32 bytes)
     secret: ${JWT_SECRET:dGVzdC1zZWNyZXQta2V5LXBhcmEtbWljcm8tc2Fhcy10dXJub3MtMjAyNi1zZWd1cmE=}
-    # Tiempo de validez del token de sesión del administrador
     expiration-hours: ${JWT_EXPIRATION_HOURS:24}
-
+  crypto:
+    # Clave AES-256 (exactamente 32 bytes en Base64) para encriptar credenciales de pasarela en BD
+    secret-key: ${CRYPTO_SECRET_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
 # =========================================================================
 # 4. CONFIGURACIÓN DEL SERVIDOR Y ERRORES RFC 9457
 # =========================================================================

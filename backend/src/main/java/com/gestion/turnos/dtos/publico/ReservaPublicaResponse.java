@@ -9,12 +9,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 
 /**
- * DTO de salida tras crear la reserva.
- * Devuelve el profesional finalmente asignado, el estado inicial
- * (PENDIENTE_PAGO o CONFIRMADO
- * si la seña es $0 según RN-01), el vencimiento del bloqueo temporal de 15 min
- * (RN-02)
- * y el token único para autogestión (RF-08).
+ * DTO de salida tras crear una reserva pública (RF-06 / RF-07).
+ * Si el servicio requiere seña (montoSena > 0), incluye la URL initPoint de
+ * Mercado Pago
+ * para que el frontend redirija al cliente al checkout de pago.
  */
 public record ReservaPublicaResponse(
     Long turnoId,
@@ -28,8 +26,9 @@ public record ReservaPublicaResponse(
     EstadoTurno estado,
     BigDecimal montoSena,
     LocalDateTime expiraEn,
-    String tokenGestion) {
-  public static ReservaPublicaResponse fromEntity(Turno turno) {
+    String tokenGestion,
+    String initPoint) {
+  public static ReservaPublicaResponse fromEntity(Turno turno, String initPoint) {
     return new ReservaPublicaResponse(
         turno.getId(),
         turno.getComercio().getNombreComercial(),
@@ -42,6 +41,7 @@ public record ReservaPublicaResponse(
         turno.getEstado(),
         turno.getServicio().getMontoSena(),
         turno.getExpiraEn(),
-        turno.getTokenGestion());
+        turno.getTokenGestion(),
+        initPoint);
   }
 }

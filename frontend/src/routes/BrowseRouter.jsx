@@ -10,8 +10,11 @@ import RegisterPage from '../pages/auth/RegisterPage';
 import DailyAgendaPage from '../pages/admin/DailyAgendaPage';
 import ServicesManagerPage from '../pages/admin/ServicesManagerPage';
 import StaffManagerPage from '../pages/admin/StaffManagerPage';
+import ConfigurationPage from '../pages/admin/ConfigurationPage';
 import PublicBookingPage from '../pages/public/PublicBookingPage';
 import ManageAppointmentPage from '../pages/public/ManageAppointmentPage';
+import BookingSuccessPage from '../pages/public/BookingSuccessPage';
+import BookingErrorPage from '../pages/public/BookingErrorPage';
 
 const ProtectedRoute = ({ isAllowed, redirectTo = '/login' }) => {
   return isAllowed ? <Outlet /> : <Navigate to={redirectTo} replace />;
@@ -29,6 +32,8 @@ export function BrowseRouter() {
         {/* Rutas Públicas (Clientes finales) */}
         <Route path="/r/:slug" element={<PublicBookingPage />} />
         <Route path="/turno/:token" element={<ManageAppointmentPage />} />
+        <Route path="/reserva/exito" element={<BookingSuccessPage />} />
+        <Route path="/reserva/error" element={<BookingErrorPage />} />
 
         {/* Rutas de Autenticación */}
         <Route
@@ -47,6 +52,7 @@ export function BrowseRouter() {
             <Route path="agenda" element={<DailyAgendaPage />} />
             <Route path="servicios" element={<ServicesManagerPage />} />
             <Route path="profesionales" element={<StaffManagerPage />} />
+            <Route path="configuracion" element={<ConfigurationPage />} />
           </Route>
         </Route>
 

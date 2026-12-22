@@ -1,45 +1,50 @@
 package com.gestion.turnos.services;
 
-import com.gestion.turnos.dtos.publico.CancelacionTurnoResponse;
-import com.gestion.turnos.dtos.publico.DetalleTurnoPublicoResponse;
+import com.gestion.turnos.dtos.publico.*;
 import com.gestion.turnos.exceptions.ResourceNotFoundException;
-import com.gestion.turnos.models.TransaccionSena;
-import com.gestion.turnos.models.Turno;
+import com.gestion.turnos.models.*;
 import com.gestion.turnos.models.enums.EstadoPago;
 import com.gestion.turnos.models.enums.EstadoTurno;
-import com.gestion.turnos.repositories.TransaccionSenaRepository;
-import com.gestion.turnos.repositories.TurnoRepository;
+import com.gestion.turnos.repositories.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.List;
 
 /**
  * Servicio encargado de la autogestión pública de reservas mediante token único
- * (RF-08, RF-09).
- * Aplica las reglas financieras de cancelación dentro o fuera de ventana
- * horaria (RN-04 y RN-05).
+ * (RF-08, RF-09):
+ * - Consulta de detalle y evaluación de penalidad.
+ * - Cancelación con retención o saldo a favor (RN-04, RN-05).
+ * - Reprogramación única con traslado de seña dentro de ventana horaria
+ * (RN-06).
  */
 @Service
 public class AutogestionTurnoService {
 
   private final TurnoRepository turnoRepository;
-  private final TransaccionSenaRepository transaccionSenaRepository;
+  private final TransaccionRepository transaccionRepository;
+  private final ProfesionalRepository profesionalRepository;
+  private final DisponibilidadHorariaRepository disponibilidadRepository;
+  private final BloqueoExcepcionalRepository bloqueoRepository;
 
   public AutogestionTurnoService(
       TurnoRepository turnoRepository,
-      TransaccionSenaRepository transaccionSenaRepository) {
+      TransaccionRepository transaccionRepository,
+      ProfesionalRepository profesionalRepository,
+      DisponibilidadHorariaRepository disponibilidadRepository,
+      BloqueoExcepcionalRepository bloqueoRepository) {
     this.turnoRepository = turnoRepository;
-    this.transaccionSenaRepository = transaccionSenaRepository;
+    this.transaccionRepository = transaccionRepository;
+    this.profesionalRepository = profesionalRepository;
+    this.disponibilidadRepository = disponibilidadRepository;
+    this.bloqueoRepository = bloqueoRepository;
   }
 
-  /**
-   * Obtiene el detalle actualizado de un turno a partir de su token único.
-   * Si el turno estaba PENDIENTE_PAGO y ya superó los 15 minutos (RN-02),
-   * actualiza
-   * su estado a EXPIRADO en el momento para reflejar la realidad al cliente.
-   */
   @Transactional
   public DetalleTurnoPublicoResponse obtenerDetallePorToken(String tokenGestion) {
     LocalDateTime ahora = LocalDateTime.now();
@@ -47,7 +52,6 @@ public class AutogestionTurnoService {
     Turno turno = turnoRepository.findDetalleByTokenGestion(tokenGestion)
         .orElseThrow(() -> new ResourceNotFoundException("El enlace de gestión no es válido o el turno no existe."));
 
-    // Sincronización perezosa de expiración (RN-02) al consultar el enlace
     if (turno.getEstado() == EstadoTurno.PENDIENTE_PAGO
         && turno.getExpiraEn() != null
         && !ahora.isBefore(turno.getExpiraEn())) {
@@ -55,20 +59,10 @@ public class AutogestionTurnoService {
       turno = turnoRepository.save(turno);
     }
 
-    TransaccionSena transaccion = transaccionSenaRepository.findByTurnoId(turno.getId())
-        .orElse(null);
-
+    Transaccion transaccion = transaccionRepository.findByTurnoId(turno.getId()).orElse(null);
     return DetalleTurnoPublicoResponse.fromEntity(turno, transaccion, ahora);
   }
 
-  /**
-   * Cancela el turno identificado por su token único, libera el slot en la agenda
-   * y resuelve el destino de la seña según la anticipación configurada por el
-   * comercio:
-   * - Anticipación >= horasMinimasCancelacion -> Seña queda
-   * APLICADO_A_REPROGRAMACION (RN-04)
-   * - Anticipación < horasMinimasCancelacion -> Seña queda RETENIDO (RN-05)
-   */
   @Transactional
   public CancelacionTurnoResponse cancelarTurnoPorToken(String tokenGestion) {
     LocalDateTime ahora = LocalDateTime.now();
@@ -76,7 +70,6 @@ public class AutogestionTurnoService {
     Turno turno = turnoRepository.findDetalleByTokenGestion(tokenGestion)
         .orElseThrow(() -> new ResourceNotFoundException("El enlace de gestión no es válido o el turno no existe."));
 
-    // 1. Validar que el turno pueda ser cancelado
     if (turno.getEstado() == EstadoTurno.CANCELADO) {
       throw new IllegalArgumentException("Este turno ya fue cancelado previamente.");
     }
@@ -92,51 +85,43 @@ public class AutogestionTurnoService {
       throw new IllegalArgumentException("No es posible cancelar un turno cuya hora de inicio ya comenzó o pasó.");
     }
 
-    // 2. Evaluar ventana horaria configurada por el comercio (ej. 24 horas)
     int horasMinimas = turno.getComercio().getHorasMinimasCancelacion();
     LocalDateTime limiteSinPenalidad = inicioTurno.minusHours(horasMinimas);
     boolean dentroDeTermino = !ahora.isAfter(limiteSinPenalidad);
 
-    // 3. Liberar el slot inmediatamente cambiando el estado del turno a CANCELADO
     EstadoTurno estadoPrevio = turno.getEstado();
     turno.setEstado(EstadoTurno.CANCELADO);
     turno.setExpiraEn(null);
     turnoRepository.save(turno);
 
-    // 4. Resolver destino financiero de la seña si corresponde (RN-04 vs RN-05)
-    TransaccionSena transaccion = transaccionSenaRepository.findByTurnoId(turno.getId())
-        .orElse(null);
+    Transaccion transaccion = transaccionRepository.findByTurnoId(turno.getId()).orElse(null);
 
     EstadoPago nuevoEstadoPago = null;
     boolean senaConservada = false;
     String mensaje;
 
-    if (transaccion != null && transaccion.getMontoAbonado().compareTo(BigDecimal.ZERO) > 0) {
-      if (estadoPrevio == EstadoTurno.CONFIRMADO && transaccion.getEstadoPago() == EstadoPago.APROBADO) {
+    if (transaccion != null && transaccion.getMonto().compareTo(BigDecimal.ZERO) > 0) {
+      if (estadoPrevio == EstadoTurno.CONFIRMADO && transaccion.getEstado() == EstadoPago.APROBADO) {
         if (dentroDeTermino) {
-          // RN-04: Cancelación con anticipación suficiente -> saldo a favor
-          transaccion.setEstadoPago(EstadoPago.APLICADO_A_REPROGRAMACION);
+          transaccion.setEstado(EstadoPago.APLICADO_A_REPROGRAMACION);
           senaConservada = true;
           mensaje = "Turno cancelado dentro del plazo permitido (" + horasMinimas
-              + " hs de anticipación). Tu seña de $" + transaccion.getMontoAbonado()
+              + " hs de anticipación). Tu seña de $" + transaccion.getMonto()
               + " queda conservada como saldo a favor.";
         } else {
-          // RN-05: Cancelación tardía -> seña retenida por el comercio
-          transaccion.setEstadoPago(EstadoPago.RETENIDO);
+          transaccion.setEstado(EstadoPago.RETENIDO);
           senaConservada = false;
           mensaje = "Turno cancelado fuera del plazo de " + horasMinimas
               + " hs de anticipación. El horario fue liberado y la seña de $"
-              + transaccion.getMontoAbonado() + " quedó retenida por el comercio.";
+              + transaccion.getMonto() + " quedó retenida por el comercio.";
         }
-        transaccionSenaRepository.save(transaccion);
-        nuevoEstadoPago = transaccion.getEstadoPago();
+        transaccionRepository.save(transaccion);
+        nuevoEstadoPago = transaccion.getEstado();
       } else {
-        // El turno estaba PENDIENTE_PAGO (nunca se acreditó el pago)
-        nuevoEstadoPago = transaccion.getEstadoPago();
+        nuevoEstadoPago = transaccion.getEstado();
         mensaje = "Reserva pendiente de pago cancelada. El horario quedó liberado.";
       }
     } else {
-      // Servicio sin seña ($0)
       mensaje = "Turno cancelado correctamente. El horario quedó liberado.";
     }
 
@@ -151,5 +136,192 @@ public class AutogestionTurnoService {
         nuevoEstadoPago,
         senaConservada,
         mensaje);
+  }
+
+  /**
+   * Reprograma un turno CONFIRMADO hacia una nueva fecha/hora/profesional (RN-04,
+   * RN-06):
+   * 1. Valida estado CONFIRMADO.
+   * 2. Valida que reprogramado == false (máximo 1 reprogramación por reserva).
+   * 3. Valida anticipación >= horasMinimasCancelacion respecto al turno original.
+   * 4. Verifica disponibilidad real del nuevo slot y adquiere lock pesimista
+   * anti-overbooking.
+   * 5. Actualiza fecha/hora/profesional, marca reprogramado = true y actualiza la
+   * Transaccion
+   * a APLICADO_A_REPROGRAMACION (si tenía seña abonada).
+   */
+  @Transactional
+  public ReprogramacionTurnoResponse reprogramarTurnoPorToken(
+      String tokenGestion,
+      ReprogramarTurnoRequest request) {
+    LocalDateTime ahora = LocalDateTime.now();
+
+    // 1. Buscar turno por token único
+    Turno turno = turnoRepository.findDetalleByTokenGestion(tokenGestion)
+        .orElseThrow(() -> new ResourceNotFoundException("El enlace de gestión no es válido o el turno no existe."));
+
+    // 2. Validar estado CONFIRMADO
+    if (turno.getEstado() != EstadoTurno.CONFIRMADO) {
+      throw new IllegalArgumentException(
+          "Solo se pueden reprogramar turnos en estado CONFIRMADO (estado actual: " + turno.getEstado() + ").");
+    }
+
+    // 3. Validar límite de 1 reprogramación por reserva (RN-06)
+    if (Boolean.TRUE.equals(turno.getReprogramado())) {
+      throw new IllegalArgumentException(
+          "Este turno ya fue reprogramado una vez y no admite nuevos cambios.");
+    }
+
+    // 4. Validar anticipación mínima configurada por el comercio respecto a la cita
+    // original
+    LocalDateTime inicioOriginal = LocalDateTime.of(turno.getFecha(), turno.getHoraInicio());
+    int horasMinimas = turno.getComercio().getHorasMinimasCancelacion();
+    LocalDateTime limiteReprogramacion = inicioOriginal.minusHours(horasMinimas);
+
+    if (ahora.isAfter(limiteReprogramacion)) {
+      throw new IllegalArgumentException(
+          "El plazo para reprogramar sin perder la seña venció (se requieren al menos "
+              + horasMinimas + " hs de anticipación).");
+    }
+
+    // 5. Validar que el nuevo horario solicitado sea futuro y coherente
+    LocalDate nuevaFecha = request.nuevaFecha();
+    LocalTime nuevaHoraInicio = request.nuevaHoraInicio();
+    int duracionMinutos = turno.getServicio().getDuracionMinutos();
+    LocalTime nuevaHoraFin = nuevaHoraInicio.plusMinutes(duracionMinutos);
+
+    if (!nuevaHoraFin.isAfter(nuevaHoraInicio)) {
+      throw new IllegalArgumentException("La duración del servicio excede el límite horario del día.");
+    }
+    if (nuevaFecha.equals(ahora.toLocalDate()) && nuevaHoraInicio.isBefore(ahora.toLocalTime())) {
+      throw new IllegalArgumentException("El nuevo horario elegido ya pasó.");
+    }
+
+    // Evitar reprogramación idéntica al mismo día, hora y profesional
+    Long profesionalDestinoId = (request.nuevoProfesionalId() != null)
+        ? request.nuevoProfesionalId()
+        : turno.getProfesional().getId();
+
+    if (nuevaFecha.equals(turno.getFecha())
+        && nuevaHoraInicio.equals(turno.getHoraInicio())
+        && profesionalDestinoId.equals(turno.getProfesional().getId())) {
+      throw new IllegalArgumentException("El nuevo horario y profesional coinciden con tu turno actual.");
+    }
+
+    // 6. Adquirir bloqueo pesimista sobre el profesional destino (RN-03)
+    Long comercioId = turno.getComercio().getId();
+    Profesional profesionalDestino = profesionalRepository
+        .findByIdAndComercioIdAndActivoTrueForUpdate(profesionalDestinoId, comercioId)
+        .orElseThrow(() -> new ResourceNotFoundException("El profesional seleccionado no está disponible."));
+
+    // 7. Verificar jornada laboral, bloqueos excepcionales y disponibilidad libre
+    // del nuevo slot
+    validarDisponibilidadNuevoSlot(
+        comercioId,
+        profesionalDestino.getId(),
+        turno.getId(),
+        nuevaFecha,
+        nuevaHoraInicio,
+        nuevaHoraFin,
+        ahora);
+
+    // Guardamos datos anteriores para informar claramente en la respuesta
+    LocalDate fechaAnterior = turno.getFecha();
+    LocalTime horaInicioAnterior = turno.getHoraInicio();
+
+    // 8. Actualizar Turno y marcar reprogramado = true
+    turno.setProfesional(profesionalDestino);
+    turno.setFecha(nuevaFecha);
+    turno.setHoraInicio(nuevaHoraInicio);
+    turno.setHoraFin(nuevaHoraFin);
+    turno.setReprogramado(true);
+    turno.setRecordatorioEnviado(false); // Permitir nuevo recordatorio para la nueva fecha (RF-11)
+    turnoRepository.save(turno);
+
+    // 9. Trasladar la seña abonada marcando la Transaccion como
+    // APLICADO_A_REPROGRAMACION (RN-04 / RN-06)
+    Transaccion transaccion = transaccionRepository.findByTurnoId(turno.getId()).orElse(null);
+    EstadoPago estadoSenaFinal = null;
+    String mensaje;
+
+    if (transaccion != null && transaccion.getMonto().compareTo(BigDecimal.ZERO) > 0) {
+      if (transaccion.getEstado() == EstadoPago.APROBADO) {
+        transaccion.setEstado(EstadoPago.APLICADO_A_REPROGRAMACION);
+        transaccionRepository.save(transaccion);
+      }
+      estadoSenaFinal = transaccion.getEstado();
+      mensaje = "Turno reprogramado con éxito para el " + nuevaFecha + " a las " + nuevaHoraInicio
+          + ". Tu seña de $" + transaccion.getMonto() + " fue trasladada automáticamente a la nueva cita.";
+    } else {
+      mensaje = "Turno reprogramado con éxito para el " + nuevaFecha + " a las " + nuevaHoraInicio + ".";
+    }
+
+    return new ReprogramacionTurnoResponse(
+        turno.getId(),
+        turno.getTokenGestion(),
+        turno.getServicio().getNombre(),
+        profesionalDestino.getId(),
+        profesionalDestino.getNombre(),
+        fechaAnterior,
+        horaInicioAnterior,
+        nuevaFecha,
+        nuevaHoraInicio,
+        nuevaHoraFin,
+        turno.getEstado(),
+        true,
+        turno.getServicio().getMontoSena(),
+        estadoSenaFinal,
+        mensaje);
+  }
+
+  /**
+   * Valida que el profesional destino atienda en la nueva fecha/hora, no tenga
+   * bloqueos
+   * excepcionales y no posea otro turno ocupado solapado.
+   */
+  private void validarDisponibilidadNuevoSlot(
+      Long comercioId,
+      Long profesionalId,
+      Long turnoIdExcluido,
+      LocalDate fecha,
+      LocalTime horaInicio,
+      LocalTime horaFin,
+      LocalDateTime ahora) {
+    int diaSemanaSrs = fecha.getDayOfWeek().getValue() % 7;
+
+    boolean dentroDeJornada = disponibilidadRepository
+        .findActivasByComercioAndDiaSemana(comercioId, diaSemanaSrs)
+        .stream()
+        .filter(d -> d.getProfesional().getId().equals(profesionalId))
+        .anyMatch(d -> !horaInicio.isBefore(d.getHoraInicio()) && !horaFin.isAfter(d.getHoraFin()));
+
+    if (!dentroDeJornada) {
+      throw new IllegalArgumentException(
+          "El profesional seleccionado no atiende en la fecha u horario elegido.");
+    }
+
+    List<BloqueoExcepcional> bloqueos = bloqueoRepository.findByComercioIdAndFecha(comercioId, fecha);
+    boolean tieneBloqueo = bloqueos.stream()
+        .filter(b -> b.getProfesional() == null || b.getProfesional().getId().equals(profesionalId))
+        .anyMatch(b -> {
+          if (b.getHoraInicio() == null && b.getHoraFin() == null) {
+            return true;
+          }
+          return b.getHoraInicio() != null && b.getHoraFin() != null
+              && horaInicio.isBefore(b.getHoraFin()) && horaFin.isAfter(b.getHoraInicio());
+        });
+
+    if (tieneBloqueo) {
+      throw new IllegalArgumentException(
+          "Existen bloqueos o feriados en la fecha u horario seleccionado.");
+    }
+
+    boolean ocupado = turnoRepository.existeSolapamientoExcluyendoTurno(
+        profesionalId, turnoIdExcluido, fecha, horaInicio, horaFin, ahora);
+
+    if (ocupado) {
+      throw new IllegalArgumentException(
+          "El nuevo horario seleccionado ya no se encuentra disponible.");
+    }
   }
 }

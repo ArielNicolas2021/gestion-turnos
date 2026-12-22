@@ -14,4 +14,9 @@ export const ADMIN_NAV_ITEMS = [
     label: 'Profesionales y Horarios',
     description: 'Equipo y grilla semanal',
   },
+  {
+    to: '/admin/configuracion',
+    label: 'Configuración',
+    description: 'Mercado Pago y cobro de señas',
+  },
 ];

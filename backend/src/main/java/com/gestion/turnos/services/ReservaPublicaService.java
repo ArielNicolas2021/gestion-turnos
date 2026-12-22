@@ -15,12 +15,14 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.*;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
  * Gestiona la creación y bloqueo temporal de reservas públicas (RF-06),
- * la asignación balanceada de profesionales en modo "Me da igual"
+ * la generación de preferencias de pago en Mercado Pago (RF-07)
  * y el control de concurrencia contra overbooking (RN-03).
  */
 @Service
@@ -35,7 +37,8 @@ public class ReservaPublicaService {
   private final BloqueoExcepcionalRepository bloqueoRepository;
   private final TurnoRepository turnoRepository;
   private final ClienteRepository clienteRepository;
-  private final TransaccionSenaRepository transaccionSenaRepository;
+  private final TransaccionRepository transaccionRepository;
+  private final MercadoPagoCheckoutService mercadoPagoCheckoutService;
 
   public ReservaPublicaService(
       ComercioRepository comercioRepository,
@@ -45,7 +48,8 @@ public class ReservaPublicaService {
       BloqueoExcepcionalRepository bloqueoRepository,
       TurnoRepository turnoRepository,
       ClienteRepository clienteRepository,
-      TransaccionSenaRepository transaccionSenaRepository) {
+      TransaccionRepository transaccionRepository,
+      MercadoPagoCheckoutService mercadoPagoCheckoutService) {
     this.comercioRepository = comercioRepository;
     this.servicioRepository = servicioRepository;
     this.profesionalRepository = profesionalRepository;
@@ -53,14 +57,18 @@ public class ReservaPublicaService {
     this.bloqueoRepository = bloqueoRepository;
     this.turnoRepository = turnoRepository;
     this.clienteRepository = clienteRepository;
-    this.transaccionSenaRepository = transaccionSenaRepository;
+    this.transaccionRepository = transaccionRepository;
+    this.mercadoPagoCheckoutService = mercadoPagoCheckoutService;
   }
 
   /**
-   * Crea un turno de forma transaccional y concurrentemente segura.
-   * Si profesionalId es null, selecciona al profesional disponible con menor
-   * carga
-   * horaria acumulada en la fecha elegida.
+   * Crea una reserva pública.
+   * - Si montoSena > 0: crea el turno en PENDIENTE_PAGO, registra la Transaccion
+   * en PENDIENTE,
+   * genera la Preference en Mercado Pago con external_reference = turno.id y
+   * devuelve initPoint.
+   * - Si montoSena == 0: confirma el turno directamente (CONFIRMADO) con
+   * initPoint = null.
    */
   @Transactional
   public ReservaPublicaResponse crearReserva(String slug, CrearReservaRequest request) {
@@ -74,11 +82,16 @@ public class ReservaPublicaService {
         request.servicioId(), comercio.getId())
         .orElseThrow(() -> new ResourceNotFoundException("Servicio no disponible en este comercio."));
 
+    boolean requiereSena = servicio.getMontoSena().compareTo(BigDecimal.ZERO) > 0;
+    if (requiereSena && !comercio.tieneMercadoPagoConfigurado()) {
+      throw new IllegalArgumentException(
+          "Este comercio aún no habilitó su cuenta de Mercado Pago para recibir reservas con seña.");
+    }
+
     LocalDate fecha = request.fecha();
     LocalTime horaInicio = request.horaInicio();
     LocalTime horaFin = horaInicio.plusMinutes(servicio.getDuracionMinutos());
 
-    // Validar que el horario no esté en el pasado ni desborde el día
     if (!horaFin.isAfter(horaInicio)) {
       throw new IllegalArgumentException("La duración del servicio excede el límite horario del día.");
     }
@@ -86,7 +99,7 @@ public class ReservaPublicaService {
       throw new IllegalArgumentException("No se puede reservar un horario que ya pasó.");
     }
 
-    // 2. Cargar disponibilidad semanal del día y bloqueos excepcionales de la fecha
+    // 2. Cargar disponibilidad semanal del día y bloqueos excepcionales
     int diaSemanaSrs = fecha.getDayOfWeek().getValue() % 7;
     List<DisponibilidadHoraria> franjasDelDia = disponibilidadRepository
         .findActivasByComercioAndDiaSemana(comercio.getId(), diaSemanaSrs);
@@ -94,7 +107,6 @@ public class ReservaPublicaService {
     List<BloqueoExcepcional> bloqueosFecha = bloqueoRepository
         .findByComercioIdAndFecha(comercio.getId(), fecha);
 
-    // Verificar cierre total del comercio (ej. feriado)
     boolean comercioCerrado = bloqueosFecha.stream()
         .anyMatch(b -> b.getProfesional() == null && b.getHoraInicio() == null && b.getHoraFin() == null);
     if (comercioCerrado) {
@@ -103,22 +115,19 @@ public class ReservaPublicaService {
 
     List<Turno> turnosOcupadosDia = turnoRepository.findTurnosOcupadosEnFecha(comercio.getId(), fecha, ahora);
 
-    // 3. Resolver el ID del profesional candidato (puntual o "Me da igual" con
-    // menor carga)
+    // 3. Resolver el profesional candidato (puntual o "Me da igual" por menor
+    // carga)
     Long profesionalSeleccionadoId = (request.profesionalId() != null)
         ? validarProfesionalPuntual(
             request.profesionalId(), franjasDelDia, bloqueosFecha, turnosOcupadosDia, horaInicio, horaFin)
         : seleccionarProfesionalMenorCarga(
             franjasDelDia, bloqueosFecha, turnosOcupadosDia, horaInicio, horaFin);
 
-    // 4. BLOQUEO PESIMISTA EN BASE DE DATOS (RN-03 - Prevención de Overbooking)
-    // Serializa peticiones concurrentes sobre el mismo profesional antes de
-    // insertar
+    // 4. Bloqueo pesimista en BD para prevenir overbooking concurrente (RN-03)
     Profesional profesionalBloqueado = profesionalRepository
         .findByIdAndComercioIdAndActivoTrueForUpdate(profesionalSeleccionadoId, comercio.getId())
         .orElseThrow(() -> new ResourceNotFoundException("El profesional seleccionado ya no está disponible."));
 
-    // Re-verificación crítica dentro del lock por si otro hilo reservó justo antes
     boolean ocupadoEnUltimoInstante = turnoRepository.existeSolapamientoParaProfesional(
         profesionalBloqueado.getId(), fecha, horaInicio, horaFin, ahora);
     if (ocupadoEnUltimoInstante) {
@@ -126,12 +135,10 @@ public class ReservaPublicaService {
           "El horario seleccionado acaba de ser reservado por otro cliente. Por favor elige otro horario.");
     }
 
-    // 5. Registrar o actualizar datos del cliente por su WhatsApp
+    // 5. Registrar o actualizar cliente
     Cliente cliente = obtenerOActualizarCliente(request);
 
-    // 6. Aplicar RN-01 y RN-02: si hay seña > $0 queda PENDIENTE_PAGO por 15 min;
-    // si es $0 queda CONFIRMADO
-    boolean requiereSena = servicio.getMontoSena().compareTo(BigDecimal.ZERO) > 0;
+    // 6. Persistir Turno según RN-01 y RN-02
     EstadoTurno estadoInicial = requiereSena ? EstadoTurno.PENDIENTE_PAGO : EstadoTurno.CONFIRMADO;
     LocalDateTime expiraEn = requiereSena ? ahora.plusMinutes(MINUTOS_BLOQUEO_PAGO) : null;
 
@@ -151,25 +158,24 @@ public class ReservaPublicaService {
 
     turno = turnoRepository.save(turno);
 
-    // Si el servicio requiere seña, dejamos asentada la transacción inicial en
-    // estado PENDIENTE
+    // 7. Si requiere seña > 0, registrar Transaccion PENDIENTE y generar Preference
+    // en Mercado Pago
+    String initPoint = null;
     if (requiereSena) {
-      TransaccionSena transaccion = TransaccionSena.builder()
+      Transaccion transaccion = Transaccion.builder()
           .turno(turno)
-          .montoAbonado(servicio.getMontoSena())
-          .estadoPago(EstadoPago.PENDIENTE)
+          .monto(servicio.getMontoSena())
+          .estado(EstadoPago.PENDIENTE)
           .build();
-      transaccionSenaRepository.save(transaccion);
+      transaccionRepository.save(transaccion);
+
+      // Genera la preferencia en MP con external_reference = turno.id
+      initPoint = mercadoPagoCheckoutService.crearPreferenciaSena(turno);
     }
 
-    return ReservaPublicaResponse.fromEntity(turno);
+    return ReservaPublicaResponse.fromEntity(turno, initPoint);
   }
 
-  /**
-   * Valida que el profesional elegido explícitamente trabaje ese día, cubra el
-   * rango horario
-   * y no tenga bloqueos ni turnos superpuestos.
-   */
   private Long validarProfesionalPuntual(
       Long profesionalId,
       List<DisponibilidadHoraria> franjasDelDia,
@@ -192,12 +198,6 @@ public class ReservaPublicaService {
     return profesionalId;
   }
 
-  /**
-   * Modo "Me da igual": filtra todos los profesionales libres en [horaInicio,
-   * horaFin)
-   * y elige el que tenga menor cantidad de minutos reservados en ese día para
-   * balancear la agenda.
-   */
   private Long seleccionarProfesionalMenorCarga(
       List<DisponibilidadHoraria> franjasDelDia,
       List<BloqueoExcepcional> bloqueosFecha,
@@ -207,7 +207,6 @@ public class ReservaPublicaService {
     Map<Long, List<DisponibilidadHoraria>> franjasPorProfesional = franjasDelDia.stream()
         .collect(Collectors.groupingBy(f -> f.getProfesional().getId()));
 
-    // Precalcular los minutos totales ocupados por cada profesional en el día
     Map<Long, Long> minutosOcupadosPorProf = turnosOcupadosDia.stream()
         .collect(Collectors.groupingBy(
             t -> t.getProfesional().getId(),
@@ -219,21 +218,12 @@ public class ReservaPublicaService {
         .min(Comparator
             .comparingLong(
                 (Map.Entry<Long, List<DisponibilidadHoraria>> e) -> minutosOcupadosPorProf.getOrDefault(e.getKey(), 0L))
-            .thenComparingLong(Map.Entry::getKey) // Desempate determinista por ID
-        )
+            .thenComparingLong(Map.Entry::getKey))
         .map(Map.Entry::getKey)
         .orElseThrow(() -> new IllegalArgumentException(
             "No hay profesionales disponibles para el horario seleccionado."));
   }
 
-  /**
-   * Comprueba tres condiciones para un profesional en [horaInicio, horaFin):
-   * 1. El bloque entra completo dentro de alguna de sus franjas laborales del
-   * día.
-   * 2. No tiene bloqueos excepcionales (día completo o parcial) que pisen el
-   * bloque.
-   * 3. No tiene turnos ocupados que se superpongan con el bloque.
-   */
   private boolean estaDisponibleEnBloque(
       Long profesionalId,
       List<DisponibilidadHoraria> franjasProf,
@@ -251,7 +241,7 @@ public class ReservaPublicaService {
         .filter(b -> b.getProfesional() == null || b.getProfesional().getId().equals(profesionalId))
         .anyMatch(b -> {
           if (b.getHoraInicio() == null && b.getHoraFin() == null) {
-            return true; // Bloqueo de día completo
+            return true;
           }
           return b.getHoraInicio() != null && b.getHoraFin() != null
               && horaInicio.isBefore(b.getHoraFin()) && horaFin.isAfter(b.getHoraInicio());
@@ -265,9 +255,6 @@ public class ReservaPublicaService {
         .noneMatch(t -> horaInicio.isBefore(t.getHoraFin()) && horaFin.isAfter(t.getHoraInicio()));
   }
 
-  /**
-   * Busca un cliente existente por su número de WhatsApp o crea uno nuevo.
-   */
   private Cliente obtenerOActualizarCliente(CrearReservaRequest request) {
     String telefonoLimpio = request.telefonoWhatsapp().trim();
     String nombreLimpio = request.nombreCliente().trim();

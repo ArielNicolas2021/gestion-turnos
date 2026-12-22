@@ -120,6 +120,15 @@ export function usePublicBooking(slug) {
 
     try {
       const response = await publicBookingService.crearReserva(slug, payload);
+      const mpInitPoint = response.initPoint || response.init_point;
+
+      // Si el servicio requiere seña y MP devolvió URL de checkout, redirigir
+      if (Number(response.montoSena) > 0 && mpInitPoint) {
+        window.location.assign(mpInitPoint);
+        return;
+      }
+
+      // Si no requiere seña (o no hay checkout), mostrar confirmación directa
       setReservaConfirmada(response);
     } catch (err) {
       setError(err.message);
@@ -127,7 +136,6 @@ export function usePublicBooking(slug) {
       setSubmitting(false);
     }
   };
-
   const resetFlow = () => {
     setReservaConfirmada(null);
     setSelectedSlot(null);

@@ -1,13 +1,20 @@
 package com.gestion.turnos.models;
 
+import com.gestion.turnos.models.enums.EstadoSuscripcion;
+import com.gestion.turnos.models.enums.PasarelaPago;
+import com.gestion.turnos.security.CryptoConverter;
 import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.LocalDateTime;
 
-import com.gestion.turnos.models.enums.EstadoSuscripcion;
-import com.gestion.turnos.models.enums.PasarelaPago;
-
+/**
+ * Entidad raíz del modelo Multi-Tenant (Tenant = Comercio).
+ * Almacena las credenciales de Mercado Pago encriptadas en reposo (RN-08) para
+ * que
+ * cada local cobre sus señas directamente en su propia cuenta sin
+ * intermediación.
+ */
 @Entity
 @Table(name = "comercios", uniqueConstraints = {
     @UniqueConstraint(name = "uk_comercio_slug", columnNames = "slug_url"),
@@ -47,8 +54,21 @@ public class Comercio {
   @Column(name = "pasarela_activa", length = 30)
   private PasarelaPago pasarelaActiva;
 
-  @Column(name = "credenciales_pasarela", columnDefinition = "TEXT")
-  private String credencialesPasarela;
+  /**
+   * Access Token privado de Mercado Pago (ej. APP_USR-...).
+   * Se encripta automáticamente con AES-256-GCM al persistirse en MySQL.
+   */
+  @Convert(converter = CryptoConverter.class)
+  @Column(name = "mp_access_token", columnDefinition = "TEXT")
+  private String mpAccessToken;
+
+  /**
+   * Public Key de Mercado Pago del comercio.
+   * Se encripta automáticamente con AES-256-GCM al persistirse en MySQL.
+   */
+  @Convert(converter = CryptoConverter.class)
+  @Column(name = "mp_public_key", columnDefinition = "TEXT")
+  private String mpPublicKey;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "estado_suscripcion", nullable = false, length = 25)
@@ -61,5 +81,15 @@ public class Comercio {
   @PrePersist
   void onCreate() {
     this.fechaCreacion = LocalDateTime.now();
+  }
+
+  /**
+   * Indica si el comercio ya tiene credenciales válidas de Mercado Pago
+   * vinculadas.
+   */
+  public boolean tieneMercadoPagoConfigurado() {
+    return this.pasarelaActiva == PasarelaPago.MERCADO_PAGO
+        && this.mpAccessToken != null && !this.mpAccessToken.isBlank()
+        && this.mpPublicKey != null && !this.mpPublicKey.isBlank();
   }
 }

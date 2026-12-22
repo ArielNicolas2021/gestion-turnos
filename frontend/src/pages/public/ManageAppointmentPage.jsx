@@ -2,8 +2,34 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { motion, AnimatePresence } from 'motion/react';
 import { publicTurnoService } from '../../services/publicTurnoService';
+import { RescheduleModal } from '../../components/booking/RescheduleModal';
 
 const shortTime = (t) => (t ? t.slice(0, 5) : '');
+
+const formatMonto = (monto) =>
+  Number(monto || 0).toLocaleString('es-AR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+
+const PAGO_BADGES = {
+  APROBADO: {
+    label: 'Seña Pagada',
+    className: 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300',
+  },
+  PENDIENTE: {
+    label: 'Esperando Pago',
+    className: 'bg-amber-950/60 border-gold-primary/50 text-gold-primary',
+  },
+  RETENIDO: {
+    label: 'Seña Retenida',
+    className: 'bg-red-950/60 border-red-500/40 text-red-300',
+  },
+  APLICADO_A_REPROGRAMACION: {
+    label: 'Trasladada / Saldo a Favor',
+    className: 'bg-sky-950/60 border-sky-500/40 text-sky-300',
+  },
+};
 
 export default function ManageAppointmentPage() {
   const { token } = useParams();
@@ -12,9 +38,11 @@ export default function ManageAppointmentPage() {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [cancelResult, setCancelResult] = useState(null);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [rescheduleMsg, setRescheduleMsg] = useState('');
   const [error, setError] = useState('');
 
-  useEffect(() => {
+  const loadDetalle = () => {
     if (!token) return;
     setLoading(true);
     publicTurnoService
@@ -22,6 +50,10 @@ export default function ManageAppointmentPage() {
       .then((data) => setTurno(data))
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadDetalle();
   }, [token]);
 
   const handleConfirmCancel = async () => {
@@ -36,6 +68,11 @@ export default function ManageAppointmentPage() {
     } finally {
       setCanceling(false);
     }
+  };
+
+  const handleRescheduleSuccess = () => {
+    setRescheduleMsg('¡Listo! Tu turno fue reprogramado y tu seña se mantuvo aplicada.');
+    loadDetalle();
   };
 
   if (loading) {
@@ -58,7 +95,11 @@ export default function ManageAppointmentPage() {
   }
 
   const estadoActual = cancelResult?.estadoTurno || turno.estadoTurno;
+  const estadoPagoActual = cancelResult?.estadoSena || turno.estadoPago;
+  const pagoBadge = PAGO_BADGES[estadoPagoActual];
   const esCancelable = turno.puedeCancelar && !cancelResult && estadoActual !== 'CANCELADO';
+  const esReprogramable =
+    Boolean(turno.puedeReprogramar) && !cancelResult && estadoActual !== 'CANCELADO';
   const pierdeSena = Number(turno.montoSena) > 0 && !turno.conservaSenaSiCancelaAhora;
 
   return (
@@ -68,7 +109,6 @@ export default function ManageAppointmentPage() {
         animate={{ opacity: 1, y: 0 }}
         className="w-full max-w-md bg-bg-surface border border-border-subtle rounded-2xl p-6 shadow-2xl space-y-5"
       >
-        {/* Encabezado */}
         <div className="text-center border-b border-border-subtle pb-4">
           <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-primary">
             Gestión de Reserva
@@ -94,7 +134,12 @@ export default function ManageAppointmentPage() {
           </div>
         )}
 
-        {/* Resultado tras cancelar */}
+        {rescheduleMsg && (
+          <div role="status" className="rounded-xl bg-emerald-950/40 border border-emerald-500/40 px-4 py-3 text-xs text-emerald-200">
+            {rescheduleMsg}
+          </div>
+        )}
+
         {cancelResult && (
           <motion.div
             initial={{ opacity: 0, scale: 0.97 }}
@@ -131,17 +176,28 @@ export default function ManageAppointmentPage() {
           </div>
           <div className="flex justify-between pt-2 border-t border-border-subtle">
             <span className="text-text-secondary">Valor Total</span>
-            <span className="font-medium text-text-primary">${turno.precioTotal}</span>
+            <span className="font-medium text-text-primary">${formatMonto(turno.precioTotal)}</span>
           </div>
+
           {Number(turno.montoSena) > 0 && (
-            <div className="flex justify-between">
-              <span className="text-text-secondary">Seña ({turno.estadoPago})</span>
-              <span className="font-bold text-gold-primary">${turno.montoSena}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-text-secondary">
+                Seña (${formatMonto(turno.montoSena)})
+              </span>
+              {pagoBadge ? (
+                <span
+                  className={`inline-flex items-center text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${pagoBadge.className}`}
+                >
+                  {pagoBadge.label}
+                </span>
+              ) : (
+                <span className="font-bold text-gold-primary">{estadoPagoActual}</span>
+              )}
             </div>
           )}
         </div>
 
-        {/* Cartel de Advertencia si está dentro de las 24 hs (o plazo configurado) */}
+        {/* Cartel de advertencia si está dentro de las 24 hs */}
         {esCancelable && pierdeSena && (
           <div
             role="alert"
@@ -152,21 +208,25 @@ export default function ManageAppointmentPage() {
             </p>
             <p>
               Al faltar menos de {turno.horasMinimasCancelacion} horas para tu cita, si cancelas ahora{' '}
-              <strong className="text-white">perderás la seña de ${turno.montoSena}</strong> y quedará retenida por el comercio.
+              <strong className="text-white">perderás la seña de ${formatMonto(turno.montoSena)}</strong> y quedará retenida por el comercio.
             </p>
           </div>
         )}
 
-        {esCancelable && !pierdeSena && Number(turno.montoSena) > 0 && (
-          <p className="text-xs text-text-secondary text-center">
-            Estás dentro del plazo permitido: si cancelas ahora conservas tu seña de{' '}
-            <span className="text-gold-primary font-medium">${turno.montoSena}</span> a favor.
-          </p>
-        )}
+        {/* Acciones: Reprogramar (solo si puedeReprogramar === true) y Cancelar */}
+        <div className="space-y-2.5 pt-1">
+          {esReprogramable && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.98 }}
+              onClick={() => setRescheduleOpen(true)}
+              className="w-full rounded-xl bg-gold-primary hover:bg-gold-hover text-bg-base font-bold text-sm py-3 px-4 transition-colors cursor-pointer"
+            >
+              Reprogramar turno
+            </motion.button>
+          )}
 
-        {/* Botón de Cancelar y Confirmación en 2 toques */}
-        {esCancelable && (
-          <div className="pt-1">
+          {esCancelable && (
             <AnimatePresence mode="wait">
               {!confirmingCancel ? (
                 <motion.button
@@ -188,7 +248,7 @@ export default function ManageAppointmentPage() {
                 >
                   <p className="text-xs text-red-200 text-center font-medium">
                     {pierdeSena
-                      ? `¿Confirmas cancelar y perder tu seña de $${turno.montoSena}?`
+                      ? `¿Confirmas cancelar y perder tu seña de $${formatMonto(turno.montoSena)}?`
                       : '¿Confirmas que deseas liberar este horario?'}
                   </p>
                   <div className="flex gap-2">
@@ -212,10 +272,9 @@ export default function ManageAppointmentPage() {
                 </motion.div>
               )}
             </AnimatePresence>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* Enlace para volver a reservar en el local */}
         {turno.comercioSlug && (
           <div className="pt-2 text-center border-t border-border-subtle">
             <Link
@@ -227,6 +286,14 @@ export default function ManageAppointmentPage() {
           </div>
         )}
       </motion.div>
+
+      <RescheduleModal
+        isOpen={rescheduleOpen}
+        onClose={() => setRescheduleOpen(false)}
+        turno={turno}
+        token={token}
+        onSuccess={handleRescheduleSuccess}
+      />
     </div>
   );
 }
