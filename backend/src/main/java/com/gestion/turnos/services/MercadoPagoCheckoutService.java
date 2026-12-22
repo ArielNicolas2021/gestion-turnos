@@ -2,11 +2,17 @@ package com.gestion.turnos.services;
 
 import com.gestion.turnos.models.Comercio;
 import com.gestion.turnos.models.Turno;
-import com.mercadopago.client.preference.*;
+import com.mercadopago.client.preference.PreferenceBackUrlsRequest;
+import com.mercadopago.client.preference.PreferenceClient;
+import com.mercadopago.client.preference.PreferenceItemRequest;
+import com.mercadopago.client.preference.PreferencePayerRequest;
+import com.mercadopago.client.preference.PreferenceRequest;
 import com.mercadopago.core.MPRequestOptions;
 import com.mercadopago.exceptions.MPApiException;
 import com.mercadopago.exceptions.MPException;
 import com.mercadopago.resources.preference.Preference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -16,46 +22,41 @@ import java.util.List;
 
 /**
  * Genera preferencias de pago en Mercado Pago Checkout Pro utilizando las
- * credenciales
- * propias de cada comercio (Multi-Tenant directo sin intermediación - RN-08).
+ * credenciales propias de cada comercio (Multi-Tenant directo - RN-08).
  */
 @Service
 public class MercadoPagoCheckoutService {
+
+  private static final Logger log = LoggerFactory.getLogger(MercadoPagoCheckoutService.class);
+  private static final ZoneOffset OFFSET_ARGENTINA = ZoneOffset.of("-03:00");
 
   private final String frontendBaseUrl;
   private final String backendBaseUrl;
 
   public MercadoPagoCheckoutService(
-      @Value("${app.urls.frontend-base:http://localhost:5173}") String frontendBaseUrl,
-      @Value("${app.urls.backend-base:http://localhost:8080}") String backendBaseUrl) {
-    this.frontendBaseUrl = frontendBaseUrl;
-    this.backendBaseUrl = backendBaseUrl;
+      @Value("${app.urls.frontend-base:https://undertook-culminate-rename.ngrok-free.dev/}") String frontendBaseUrl,
+      @Value("${app.urls.backend-base:https://undertook-culminate-rename.ngrok-free.dev/}") String backendBaseUrl) {
+    this.frontendBaseUrl = normalizarUrl(frontendBaseUrl);
+    this.backendBaseUrl = normalizarUrl(backendBaseUrl);
+    log.info("MercadoPagoCheckoutService inicializado -> frontendBaseUrl={}, backendBaseUrl={}",
+        this.frontendBaseUrl, this.backendBaseUrl);
   }
 
   /**
    * Crea una Preference en Mercado Pago para cobrar la seña de un turno y
    * devuelve su initPoint.
-   *
-   * @param turno Turno recién persistido en estado PENDIENTE_PAGO
-   * @return URL (init_point) donde el frontend debe redirigir al cliente para
-   *         pagar
    */
   public String crearPreferenciaSena(Turno turno) {
     Comercio comercio = turno.getComercio();
 
-    // Validar que el comercio haya vinculado su cuenta de Mercado Pago antes de
-    // aceptar señas
     if (!comercio.tieneMercadoPagoConfigurado()) {
       throw new IllegalArgumentException(
           "El comercio aún no tiene configurada una cuenta de Mercado Pago para recibir señas.");
     }
 
     try {
-      // Inyectamos el Access Token específico de ESTE comercio en MPRequestOptions.
-      // Es vital usar MPRequestOptions por llamada (en vez de
-      // MercadoPagoConfig.setAccessToken global)
-      // para evitar colisiones entre distintos comercios en peticiones simultáneas
-      // (Multi-Tenant).
+      // Usamos MPRequestOptions por llamada para evitar colisiones entre comercios
+      // (Multi-Tenant)
       MPRequestOptions requestOptions = MPRequestOptions.builder()
           .accessToken(comercio.getMpAccessToken())
           .build();
@@ -74,17 +75,17 @@ public class MercadoPagoCheckoutService {
           .email(turno.getCliente().getEmail())
           .build();
 
-      // Redirigimos al cliente a su enlace único de gestión /turno/{token} tras el
-      // flujo de pago
-      String urlGestionTurno = frontendBaseUrl + "/turno/" + turno.getTokenGestion();
+      String urlExito = frontendBaseUrl + "/reserva/exito?token=" + turno.getTokenGestion();
+      String urlPendiente = frontendBaseUrl + "/reserva/exito?token=" + turno.getTokenGestion() + "&estado=pendiente";
+      String urlError = frontendBaseUrl + "/reserva/error?token=" + turno.getTokenGestion();
+
       PreferenceBackUrlsRequest backUrls = PreferenceBackUrlsRequest.builder()
-          .success(urlGestionTurno + "?pago=aprobado")
-          .pending(urlGestionTurno + "?pago=pendiente")
-          .failure(urlGestionTurno + "?pago=fallido")
+          .success(urlExito)
+          .pending(urlPendiente)
+          .failure(urlError)
           .build();
 
-      ZoneOffset offsetArgentina = ZoneOffset.of("-03:00");
-      OffsetDateTime fechaExpiracion = turno.getExpiraEn().atOffset(offsetArgentina);
+      OffsetDateTime fechaExpiracion = turno.getExpiraEn().atOffset(OFFSET_ARGENTINA);
 
       PreferenceRequest.PreferenceRequestBuilder requestBuilder = PreferenceRequest.builder()
           .items(List.of(item))
@@ -94,12 +95,24 @@ public class MercadoPagoCheckoutService {
           .expires(true)
           .expirationDateTo(fechaExpiracion);
 
-      // Mercado Pago rechaza localhost/HTTP en auto_return y notification_url
-      if (frontendBaseUrl.startsWith("https://")) {
+      boolean autoReturnActivo = frontendBaseUrl.startsWith("https://");
+      if (autoReturnActivo) {
         requestBuilder.autoReturn("approved");
+      } else {
+        log.warn("autoReturn OMITIDO para turno {}: frontendBaseUrl ({}) no usa HTTPS.",
+            turno.getId(), frontendBaseUrl);
       }
+
       if (backendBaseUrl.startsWith("https://")) {
-        requestBuilder.notificationUrl(backendBaseUrl + "/api/public/webhooks/mercadopago?turnoId=" + turno.getId());
+        String notificationUrl = backendBaseUrl
+            + "/api/public/webhooks/mercadopago?turnoId=" + turno.getId()
+            + "&source_news=webhooks";
+        requestBuilder.notificationUrl(notificationUrl);
+        log.info("Preference turno {} -> backUrlSuccess={}, autoReturn=approved, notificationUrl={}",
+            turno.getId(), urlExito, notificationUrl);
+      } else {
+        log.warn("notificationUrl OMITIDA para turno {}: backendBaseUrl ({}) no usa HTTPS.",
+            turno.getId(), backendBaseUrl);
       }
 
       PreferenceClient client = new PreferenceClient();
@@ -115,5 +128,16 @@ public class MercadoPagoCheckoutService {
           "No se pudo conectar con Mercado Pago para generar la preferencia de pago.",
           ex);
     }
+  }
+
+  private String normalizarUrl(String url) {
+    if (url == null) {
+      return "";
+    }
+    String limpia = url.trim();
+    while (limpia.endsWith("/")) {
+      limpia = limpia.substring(0, limpia.length() - 1);
+    }
+    return limpia;
   }
 }

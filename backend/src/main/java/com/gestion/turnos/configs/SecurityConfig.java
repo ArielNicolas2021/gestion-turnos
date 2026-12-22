@@ -29,8 +29,7 @@ import java.util.List;
 
 /**
  * Configuración central de Spring Security con soporte CORS para el frontend
- * React,
- * sesiones stateless mediante JWT y aislamiento por rol ROLE_COMERCIO.
+ * React, sesiones stateless mediante JWT y aislamiento por rol ROLE_COMERCIO.
  */
 @Configuration
 @EnableWebSecurity
@@ -41,16 +40,17 @@ public class SecurityConfig {
 
   public SecurityConfig(
       JwtAuthenticationFilter jwtAuthenticationFilter,
-      @Value("${app.cors.allowed-origins:http://localhost:5173}") List<String> allowedOrigins) {
+      @Value("${app.cors.allowed-origins:http://localhost:5173,https://undertook-culminate-rename.ngrok-free.dev}") List<String> allowedOrigins) {
     this.jwtAuthenticationFilter = jwtAuthenticationFilter;
-    this.allowedOrigins = allowedOrigins;
+    this.allowedOrigins = allowedOrigins.stream()
+        .map(String::trim)
+        .filter(s -> !s.isBlank())
+        .toList();
   }
 
   @Bean
   public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
     return http
-        // Habilita CORS usando el bean corsConfigurationSource() antes de validar
-        // seguridad
         .cors(Customizer.withDefaults())
         .csrf(AbstractHttpConfigurer::disable)
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -69,17 +69,16 @@ public class SecurityConfig {
 
   /**
    * Define los orígenes, métodos y cabeceras permitidos para peticiones
-   * cross-origin.
-   * Permite el header Authorization para el envío del Bearer JWT desde React.
+   * cross-origin, admitiendo patrones como https://*.ngrok-free.dev.
    */
   @Bean
   public CorsConfigurationSource corsConfigurationSource() {
     CorsConfiguration config = new CorsConfiguration();
-    config.setAllowedOrigins(allowedOrigins);
+    config.setAllowedOriginPatterns(allowedOrigins);
     config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-    config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+    config.setAllowedHeaders(List.of("*"));
     config.setAllowCredentials(true);
-    config.setMaxAge(3600L); // Cachea la respuesta preflight (OPTIONS) por 1 hora
+    config.setMaxAge(3600L);
 
     UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
     source.registerCorsConfiguration("/**", config);
