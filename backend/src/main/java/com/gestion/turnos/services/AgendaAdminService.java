@@ -5,14 +5,15 @@ import com.gestion.turnos.dtos.agenda.DetalleTurnoAdminResponse;
 import com.gestion.turnos.dtos.agenda.TurnoAgendaResponse;
 import com.gestion.turnos.exceptions.ResourceNotFoundException;
 import com.gestion.turnos.models.Cliente;
-import com.gestion.turnos.models.TransaccionSena;
+import com.gestion.turnos.models.Transaccion;
 import com.gestion.turnos.models.Turno;
 import com.gestion.turnos.models.enums.EstadoPago;
 import com.gestion.turnos.models.enums.EstadoTurno;
 import com.gestion.turnos.repositories.ClienteRepository;
-import com.gestion.turnos.repositories.TransaccionSenaRepository;
+import com.gestion.turnos.repositories.TransaccionRepository;
 import com.gestion.turnos.repositories.TurnoRepository;
 import com.gestion.turnos.security.TenantContext;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,19 +35,22 @@ import java.util.stream.Collectors;
 public class AgendaAdminService {
 
   private final TurnoRepository turnoRepository;
-  private final TransaccionSenaRepository transaccionSenaRepository;
+  private final TransaccionRepository transaccionRepository;
   private final ClienteRepository clienteRepository;
   private final TenantContext tenantContext;
+  private final String frontendBaseUrl;
 
   public AgendaAdminService(
       TurnoRepository turnoRepository,
-      TransaccionSenaRepository transaccionSenaRepository,
+      TransaccionRepository transaccionRepository,
       ClienteRepository clienteRepository,
-      TenantContext tenantContext) {
+      TenantContext tenantContext,
+      @Value("${app.urls.frontend-base:http://localhost:5173}") String frontendBaseUrl) {
     this.turnoRepository = turnoRepository;
-    this.transaccionSenaRepository = transaccionSenaRepository;
+    this.transaccionRepository = transaccionRepository;
     this.clienteRepository = clienteRepository;
     this.tenantContext = tenantContext;
+    this.frontendBaseUrl = frontendBaseUrl;
   }
 
   /**
@@ -66,13 +70,13 @@ public class AgendaAdminService {
 
     // Recuperar todas las transacciones de señas en una sola consulta SQL
     List<Long> turnoIds = turnos.stream().map(Turno::getId).toList();
-    Map<Long, TransaccionSena> transaccionesPorTurno = transaccionSenaRepository
+    Map<Long, Transaccion> transaccionesPorTurno = transaccionRepository
         .findByTurnoIdIn(turnoIds)
         .stream()
         .collect(Collectors.toMap(ts -> ts.getTurno().getId(), Function.identity()));
 
     List<TurnoAgendaResponse> turnosDto = turnos.stream()
-        .map(t -> TurnoAgendaResponse.fromEntity(t, transaccionesPorTurno.get(t.getId())))
+        .map(t -> TurnoAgendaResponse.fromEntity(t, transaccionesPorTurno.get(t.getId()), frontendBaseUrl))
         .toList();
 
     // Calcular métricas rápidas de la jornada
@@ -123,9 +127,9 @@ public class AgendaAdminService {
     Turno turno = turnoRepository.findByIdAndComercioIdWithDetails(turnoId, comercioId)
         .orElseThrow(() -> new ResourceNotFoundException("Turno no encontrado en este comercio."));
 
-    TransaccionSena transaccion = transaccionSenaRepository.findByTurnoId(turno.getId()).orElse(null);
+    Transaccion transaccion = transaccionRepository.findByTurnoId(turno.getId()).orElse(null);
 
-    return DetalleTurnoAdminResponse.fromEntity(turno, transaccion);
+    return DetalleTurnoAdminResponse.fromEntity(turno, transaccion, frontendBaseUrl);
   }
 
   /**
@@ -164,14 +168,14 @@ public class AgendaAdminService {
 
     // Si hubo ausencia sin aviso (No-Show) y había seña aprobada, queda consolidada
     // para el local (RN-07)
-    TransaccionSena transaccion = transaccionSenaRepository.findByTurnoId(turno.getId()).orElse(null);
+    Transaccion transaccion = transaccionRepository.findByTurnoId(turno.getId()).orElse(null);
     if (nuevoEstado == EstadoTurno.AUSENTE
         && transaccion != null
-        && transaccion.getEstadoPago() == EstadoPago.APROBADO) {
-      transaccion.setEstadoPago(EstadoPago.RETENIDO);
-      transaccion = transaccionSenaRepository.save(transaccion);
+        && transaccion.getEstado() == EstadoPago.APROBADO) {
+      transaccion.setEstado(EstadoPago.RETENIDO);
+      transaccion = transaccionRepository.save(transaccion);
     }
 
-    return TurnoAgendaResponse.fromEntity(turno, transaccion);
+    return TurnoAgendaResponse.fromEntity(turno, transaccion, frontendBaseUrl);
   }
 }

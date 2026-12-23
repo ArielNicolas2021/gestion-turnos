@@ -1,5 +1,6 @@
 package com.gestion.turnos.services;
 
+import com.gestion.turnos.events.TurnoConfirmadoEvent;
 import com.gestion.turnos.exceptions.ResourceNotFoundException;
 import com.gestion.turnos.models.Comercio;
 import com.gestion.turnos.models.Transaccion;
@@ -15,6 +16,7 @@ import com.mercadopago.exceptions.MPException;
 import com.mercadopago.resources.payment.Payment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,12 +40,15 @@ public class MercadoPagoWebhookService {
 
   private final TurnoRepository turnoRepository;
   private final TransaccionRepository transaccionRepository;
+  private final ApplicationEventPublisher eventPublisher;
 
   public MercadoPagoWebhookService(
       TurnoRepository turnoRepository,
-      TransaccionRepository transaccionRepository) {
+      TransaccionRepository transaccionRepository,
+      ApplicationEventPublisher eventPublisher) {
     this.turnoRepository = turnoRepository;
     this.transaccionRepository = transaccionRepository;
+    this.eventPublisher = eventPublisher;
   }
 
   /**
@@ -141,6 +146,21 @@ public class MercadoPagoWebhookService {
     turno.setExpiraEn(null); // Ya pagó: eliminamos el vencimiento temporal de 15 minutos
     turnoRepository.save(turno);
 
+    // 9. Publicar evento asíncrono (se ejecuta AFTER_COMMIT en un Virtual Thread)
+    eventPublisher.publishEvent(new TurnoConfirmadoEvent(
+        turno.getId(),
+        comercio.getNombreComercial(),
+        comercio.getTelefonoNotificaciones(),
+        comercio.getEmail(),
+        turno.getCliente().getNombreCompleto(),
+        turno.getCliente().getTelefonoWhatsapp(),
+        turno.getCliente().getEmail(),
+        turno.getServicio().getNombre(),
+        turno.getProfesional().getNombre(),
+        turno.getFecha(),
+        turno.getHoraInicio(),
+        "Seña pagada ($" + montoPagado + ")",
+        turno.getTokenGestion()));
     log.info(
         "Turno {} CONFIRMADO exitosamente tras acreditar pago {} por ${}.",
         turno.getId(), paymentIdStr, montoPagado);

@@ -1,11 +1,14 @@
 package com.gestion.turnos.services;
 
 import com.gestion.turnos.dtos.publico.*;
+import com.gestion.turnos.events.TurnoCanceladoEvent;
+import com.gestion.turnos.events.TurnoReprogramadoEvent;
 import com.gestion.turnos.exceptions.ResourceNotFoundException;
 import com.gestion.turnos.models.*;
 import com.gestion.turnos.models.enums.EstadoPago;
 import com.gestion.turnos.models.enums.EstadoTurno;
 import com.gestion.turnos.repositories.*;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,18 +34,21 @@ public class AutogestionTurnoService {
   private final ProfesionalRepository profesionalRepository;
   private final DisponibilidadHorariaRepository disponibilidadRepository;
   private final BloqueoExcepcionalRepository bloqueoRepository;
+  private final ApplicationEventPublisher eventPublisher;
 
   public AutogestionTurnoService(
       TurnoRepository turnoRepository,
       TransaccionRepository transaccionRepository,
       ProfesionalRepository profesionalRepository,
       DisponibilidadHorariaRepository disponibilidadRepository,
-      BloqueoExcepcionalRepository bloqueoRepository) {
+      BloqueoExcepcionalRepository bloqueoRepository,
+      ApplicationEventPublisher eventPublisher) {
     this.turnoRepository = turnoRepository;
     this.transaccionRepository = transaccionRepository;
     this.profesionalRepository = profesionalRepository;
     this.disponibilidadRepository = disponibilidadRepository;
     this.bloqueoRepository = bloqueoRepository;
+    this.eventPublisher = eventPublisher;
   }
 
   @Transactional
@@ -99,6 +105,7 @@ public class AutogestionTurnoService {
     EstadoPago nuevoEstadoPago = null;
     boolean senaConservada = false;
     String mensaje;
+    String detalleSenaDueno;
 
     if (transaccion != null && transaccion.getMonto().compareTo(BigDecimal.ZERO) > 0) {
       if (estadoPrevio == EstadoTurno.CONFIRMADO && transaccion.getEstado() == EstadoPago.APROBADO) {
@@ -108,22 +115,43 @@ public class AutogestionTurnoService {
           mensaje = "Turno cancelado dentro del plazo permitido (" + horasMinimas
               + " hs de anticipación). Tu seña de $" + transaccion.getMonto()
               + " queda conservada como saldo a favor.";
+          detalleSenaDueno = "Cancelación dentro de término (saldo a favor del cliente: $"
+              + transaccion.getMonto() + ").";
         } else {
           transaccion.setEstado(EstadoPago.RETENIDO);
           senaConservada = false;
           mensaje = "Turno cancelado fuera del plazo de " + horasMinimas
               + " hs de anticipación. El horario fue liberado y la seña de $"
               + transaccion.getMonto() + " quedó retenida por el comercio.";
+          detalleSenaDueno = "Cancelación fuera de término (⚠️ Seña retenida a favor del local: $"
+              + transaccion.getMonto() + ").";
         }
         transaccionRepository.save(transaccion);
         nuevoEstadoPago = transaccion.getEstado();
       } else {
         nuevoEstadoPago = transaccion.getEstado();
         mensaje = "Reserva pendiente de pago cancelada. El horario quedó liberado.";
+        detalleSenaDueno = "Reserva pendiente de pago cancelada (sin seña abonada).";
       }
     } else {
       mensaje = "Turno cancelado correctamente. El horario quedó liberado.";
+      detalleSenaDueno = "Turno sin seña requerida.";
     }
+
+    eventPublisher.publishEvent(new TurnoCanceladoEvent(
+        turno.getId(),
+        turno.getComercio().getNombreComercial(),
+        turno.getComercio().getTelefonoNotificaciones(),
+        turno.getComercio().getEmail(),
+        turno.getCliente().getNombreCompleto(),
+        turno.getCliente().getTelefonoWhatsapp(),
+        turno.getCliente().getEmail(),
+        turno.getServicio().getNombre(),
+        turno.getProfesional().getNombre(),
+        turno.getFecha(),
+        turno.getHoraInicio(),
+        mensaje,
+        detalleSenaDueno));
 
     return new CancelacionTurnoResponse(
         turno.getId(),
@@ -225,7 +253,8 @@ public class AutogestionTurnoService {
         nuevaHoraFin,
         ahora);
 
-    // Guardamos datos anteriores para informar claramente en la respuesta
+    // Guardamos datos anteriores para informar claramente en la respuesta y el
+    // evento
     LocalDate fechaAnterior = turno.getFecha();
     LocalTime horaInicioAnterior = turno.getHoraInicio();
 
@@ -255,6 +284,22 @@ public class AutogestionTurnoService {
     } else {
       mensaje = "Turno reprogramado con éxito para el " + nuevaFecha + " a las " + nuevaHoraInicio + ".";
     }
+
+    eventPublisher.publishEvent(new TurnoReprogramadoEvent(
+        turno.getId(),
+        turno.getComercio().getNombreComercial(),
+        turno.getComercio().getTelefonoNotificaciones(),
+        turno.getComercio().getEmail(),
+        turno.getCliente().getNombreCompleto(),
+        turno.getCliente().getTelefonoWhatsapp(),
+        turno.getCliente().getEmail(),
+        turno.getServicio().getNombre(),
+        profesionalDestino.getNombre(),
+        fechaAnterior,
+        horaInicioAnterior,
+        nuevaFecha,
+        nuevaHoraInicio,
+        turno.getTokenGestion()));
 
     return new ReprogramacionTurnoResponse(
         turno.getId(),

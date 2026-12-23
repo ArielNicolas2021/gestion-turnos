@@ -2,11 +2,13 @@ package com.gestion.turnos.services;
 
 import com.gestion.turnos.dtos.publico.CrearReservaRequest;
 import com.gestion.turnos.dtos.publico.ReservaPublicaResponse;
+import com.gestion.turnos.events.TurnoConfirmadoEvent;
 import com.gestion.turnos.exceptions.ResourceNotFoundException;
 import com.gestion.turnos.models.*;
 import com.gestion.turnos.models.enums.EstadoPago;
 import com.gestion.turnos.models.enums.EstadoTurno;
 import com.gestion.turnos.repositories.*;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +41,7 @@ public class ReservaPublicaService {
   private final ClienteRepository clienteRepository;
   private final TransaccionRepository transaccionRepository;
   private final MercadoPagoCheckoutService mercadoPagoCheckoutService;
+  private final ApplicationEventPublisher eventPublisher;
 
   public ReservaPublicaService(
       ComercioRepository comercioRepository,
@@ -49,7 +52,8 @@ public class ReservaPublicaService {
       TurnoRepository turnoRepository,
       ClienteRepository clienteRepository,
       TransaccionRepository transaccionRepository,
-      MercadoPagoCheckoutService mercadoPagoCheckoutService) {
+      MercadoPagoCheckoutService mercadoPagoCheckoutService,
+      ApplicationEventPublisher eventPublisher) {
     this.comercioRepository = comercioRepository;
     this.servicioRepository = servicioRepository;
     this.profesionalRepository = profesionalRepository;
@@ -59,16 +63,18 @@ public class ReservaPublicaService {
     this.clienteRepository = clienteRepository;
     this.transaccionRepository = transaccionRepository;
     this.mercadoPagoCheckoutService = mercadoPagoCheckoutService;
+    this.eventPublisher = eventPublisher;
   }
 
   /**
    * Crea una reserva pública.
    * - Si montoSena > 0: crea el turno en PENDIENTE_PAGO, registra la Transaccion
-   * en PENDIENTE,
-   * genera la Preference en Mercado Pago con external_reference = turno.id y
+   * en PENDIENTE, genera la Preference en Mercado Pago con external_reference =
+   * turno.id y
    * devuelve initPoint.
-   * - Si montoSena == 0: confirma el turno directamente (CONFIRMADO) con
-   * initPoint = null.
+   * - Si montoSena == 0: confirma el turno directamente (CONFIRMADO), publica el
+   * evento
+   * TurnoConfirmadoEvent y devuelve initPoint = null.
    */
   @Transactional
   public ReservaPublicaResponse crearReserva(String slug, CrearReservaRequest request) {
@@ -159,7 +165,9 @@ public class ReservaPublicaService {
     turno = turnoRepository.save(turno);
 
     // 7. Si requiere seña > 0, registrar Transaccion PENDIENTE y generar Preference
-    // en Mercado Pago
+    // en MP.
+    // Si no requiere seña, el turno ya quedó CONFIRMADO y publicamos el evento
+    // asíncrono.
     String initPoint = null;
     if (requiereSena) {
       Transaccion transaccion = Transaccion.builder()
@@ -169,8 +177,22 @@ public class ReservaPublicaService {
           .build();
       transaccionRepository.save(transaccion);
 
-      // Genera la preferencia en MP con external_reference = turno.id
       initPoint = mercadoPagoCheckoutService.crearPreferenciaSena(turno);
+    } else {
+      eventPublisher.publishEvent(new TurnoConfirmadoEvent(
+          turno.getId(),
+          comercio.getNombreComercial(),
+          comercio.getTelefonoNotificaciones(),
+          comercio.getEmail(),
+          cliente.getNombreCompleto(),
+          cliente.getTelefonoWhatsapp(),
+          cliente.getEmail(),
+          servicio.getNombre(),
+          profesionalBloqueado.getNombre(),
+          turno.getFecha(),
+          turno.getHoraInicio(),
+          "Sin seña requerida ($0)",
+          turno.getTokenGestion()));
     }
 
     return ReservaPublicaResponse.fromEntity(turno, initPoint);

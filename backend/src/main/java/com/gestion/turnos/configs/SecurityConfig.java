@@ -40,7 +40,7 @@ public class SecurityConfig {
 
   public SecurityConfig(
       JwtAuthenticationFilter jwtAuthenticationFilter,
-      @Value("${app.cors.allowed-origins:http://localhost:5173,https://undertook-culminate-rename.ngrok-free.dev}") List<String> allowedOrigins) {
+      @Value("${app.cors.allowed-origins}") List<String> allowedOrigins) {
     this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     this.allowedOrigins = allowedOrigins.stream()
         .map(String::trim)

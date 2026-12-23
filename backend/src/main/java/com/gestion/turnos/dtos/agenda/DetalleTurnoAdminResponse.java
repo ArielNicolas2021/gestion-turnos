@@ -1,9 +1,10 @@
 package com.gestion.turnos.dtos.agenda;
 
-import com.gestion.turnos.models.TransaccionSena;
+import com.gestion.turnos.models.Transaccion;
 import com.gestion.turnos.models.Turno;
 import com.gestion.turnos.models.enums.EstadoPago;
 import com.gestion.turnos.models.enums.EstadoTurno;
+import com.gestion.turnos.utils.WhatsAppLinkBuilder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -23,7 +24,6 @@ public record DetalleTurnoAdminResponse(
     LocalTime horaFin,
     EstadoTurno estadoTurno,
     Boolean reprogramado,
-    Boolean recordatorioEnviado,
     LocalDateTime expiraEn,
     LocalDateTime fechaCreacion,
     String tokenGestion,
@@ -44,8 +44,10 @@ public record DetalleTurnoAdminResponse(
     String clienteTelefono,
     String clienteEmail,
     Integer clienteAsistencias,
-    Integer clienteAusencias) {
-  public static DetalleTurnoAdminResponse fromEntity(Turno turno, TransaccionSena transaccion) {
+    Integer clienteAusencias,
+    Boolean recordatorioEnviado,
+    String whatsappReenvioUrl) {
+  public static DetalleTurnoAdminResponse fromEntity(Turno turno, Transaccion transaccion, String frontendBaseUrl) {
     return new DetalleTurnoAdminResponse(
         turno.getId(),
         turno.getFecha(),
@@ -53,7 +55,6 @@ public record DetalleTurnoAdminResponse(
         turno.getHoraFin(),
         turno.getEstado(),
         turno.getReprogramado(),
-        turno.getRecordatorioEnviado(),
         turno.getExpiraEn(),
         turno.getFechaCreacion(),
         turno.getTokenGestion(),
@@ -66,14 +67,16 @@ public record DetalleTurnoAdminResponse(
         turno.getServicio().getDuracionMinutos(),
         turno.getServicio().getPrecioTotal(),
         turno.getServicio().getMontoSena(),
-        transaccion != null ? transaccion.getEstadoPago() : null,
-        transaccion != null ? transaccion.getIdExternoPasarela() : null,
+        transaccion != null ? transaccion.getEstado() : null,
+        transaccion != null ? transaccion.getExternalPaymentId() : null,
         transaccion != null ? transaccion.getFechaPago() : null,
         turno.getCliente().getId(),
         turno.getCliente().getNombreCompleto(),
         turno.getCliente().getTelefonoWhatsapp(),
         turno.getCliente().getEmail(),
         turno.getCliente().getTotalAsistencias(),
-        turno.getCliente().getTotalAusencias());
+        turno.getCliente().getTotalAusencias(),
+        Boolean.TRUE.equals(turno.getRecordatorioEnviado()),
+        WhatsAppLinkBuilder.construirLinkReenvio(turno, frontendBaseUrl));
   }
 }

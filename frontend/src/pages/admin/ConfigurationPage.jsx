@@ -1,10 +1,138 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { configuracionPagosService } from '../../services/configuracionPagosService';
+import { configuracionNotificacionesService } from '../../services/configuracionNotificacionesService';
 import { FormField } from '../../components/ui/FormField';
+import { sanitizeWhatsapp, validateWhatsappConArea } from '../../utils/whatsapp';
 
 const hasValidPrefix = (value) =>
   value.startsWith('APP_USR-') || value.startsWith('TEST-');
+
+function WhatsappAlertsSection() {
+  const [telefono, setTelefono] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  useEffect(() => {
+    configuracionNotificacionesService
+      .getConfiguracion()
+      .then((data) => {
+        if (data?.telefonoNotificaciones) {
+          setTelefono(data.telefonoNotificaciones);
+        }
+      })
+      .catch(() => { })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    const validationError = validateWhatsappConArea(telefono);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    const sanitized = sanitizeWhatsapp(telefono);
+    setSaving(true);
+    try {
+      await configuracionNotificacionesService.guardarTelefonoAlertas({
+        telefonoNotificaciones: sanitized,
+      });
+      setTelefono(sanitized);
+      setSuccessMsg('WhatsApp de alertas guardado correctamente.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="bg-bg-surface border border-border-subtle rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="pb-3 border-b border-border-subtle">
+        <h3 className="font-serif text-xl font-semibold text-text-primary">
+          Alertas por WhatsApp
+        </h3>
+        <p className="text-xs text-text-secondary mt-0.5">
+          Recibí avisos instantáneos cuando se confirme o cancele un turno.
+        </p>
+      </div>
+
+      {loading ? (
+        <p className="text-xs text-text-secondary">Cargando configuración de alertas...</p>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <AnimatePresence>
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                role="alert"
+                className="rounded-xl bg-red-950/50 border border-red-500/40 px-4 py-3 text-xs text-red-200"
+              >
+                {error}
+              </motion.div>
+            )}
+
+            {successMsg && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                role="status"
+                className="rounded-xl bg-emerald-950/50 border border-emerald-500/40 px-4 py-3 text-xs text-emerald-200"
+              >
+                {successMsg}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="telefonoNotificaciones"
+              className="text-xs font-medium uppercase tracking-wider text-text-secondary"
+            >
+              WhatsApp para recibir alertas de turnos
+            </label>
+            <input
+              id="telefonoNotificaciones"
+              name="telefonoNotificaciones"
+              type="tel"
+              inputMode="tel"
+              value={telefono}
+              onChange={(e) => setTelefono(e.target.value)}
+              placeholder="Ej. 5491166778899 (con código de área)"
+              maxLength={30}
+              required
+              autoComplete="tel"
+              className="w-full max-w-md rounded-lg bg-bg-elevated border border-border-subtle px-3.5 py-2.5 text-sm text-text-primary placeholder:text-text-secondary/50 focus:outline-none focus:border-gold-primary transition-colors tabular-nums"
+            />
+            <span className="text-[11px] text-text-secondary">
+              Incluí el código de país y área sin espacios ni guiones (ej.{' '}
+              <code className="text-gold-primary">54911...</code>).
+            </span>
+          </div>
+
+          <motion.button
+            type="submit"
+            whileTap={{ scale: 0.98 }}
+            disabled={saving}
+            className="w-full sm:w-auto rounded-xl bg-gold-primary hover:bg-gold-hover disabled:opacity-50 text-bg-base font-bold text-sm py-2.5 px-5 transition-colors cursor-pointer"
+          >
+            {saving ? 'Guardando...' : 'Guardar número de alertas'}
+          </motion.button>
+        </form>
+      )}
+    </section>
+  );
+}
 
 export default function ConfigurationPage() {
   const [estadoPagos, setEstadoPagos] = useState(null);
@@ -74,7 +202,7 @@ export default function ConfigurationPage() {
           Configuración
         </h2>
         <p className="text-xs text-text-secondary mt-0.5">
-          Administra los medios de cobro para confirmar turnos con seña automáticamente.
+          Administra los medios de cobro para confirmar turnos con seña automáticamente y tus alertas.
         </p>
       </div>
 
@@ -262,6 +390,9 @@ export default function ConfigurationPage() {
           </div>
         </aside>
       </div>
+
+      {/* Alertas por WhatsApp */}
+      <WhatsappAlertsSection />
     </div>
   );
 }

@@ -1,11 +1,8 @@
 spring:
   application:
     name: gestion-turnos
-    cors:
-      allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,https://undertook-culminate-rename.ngrok-free.dev}
-    urls:
-      frontend-base: ${FRONTEND_BASE_URL:https://undertook-culminate-rename.ngrok-free.dev}
-      backend-base: ${BACKEND_BASE_URL:https://undertook-culminate-rename.ngrok-free.dev}
+  config:
+    import: optional:file:.env[.properties]
   # =========================================================================
   # 1. CONEXIÓN A BASE DE DATOS (MySQL)
   # Usa variables de entorno con valores por defecto para desarrollo local
@@ -34,7 +31,20 @@ spring:
           time_zone: America/Argentina/Buenos_Aires
 
 # =========================================================================
-# 3. SEGURIDAD Y TOKENS JWT (Multi-Tenant)
+# 3. CONFIGURACIÓN PROPIA DE LA APLICACIÓN
+# =========================================================================
+app:
+  name: gestion-turnos
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,https://undertook-culminate-rename.ngrok-free.dev}
+  urls:
+    frontend-base: ${FRONTEND_BASE_URL:https://undertook-culminate-rename.ngrok-free.dev}
+    backend-base: ${BACKEND_BASE_URL:https://undertook-culminate-rename.ngrok-free.dev}
+  notificaciones:
+    provider: ${NOTIF_PROVIDER:log}
+
+# =========================================================================
+# 4. SEGURIDAD Y TOKENS JWT (Multi-Tenant)
 # =========================================================================
 security:
   jwt:
@@ -43,9 +53,9 @@ security:
   crypto:
     # Clave AES-256 (exactamente 32 bytes en Base64) para encriptar credenciales de pasarela en BD
     secret-key: ${CRYPTO_SECRET_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+
 # =========================================================================
-# 4. CONFIGURACIÓN DEL SERVIDOR Y ERRORES RFC 9457
+# 5. CONFIGURACIÓN DEL SERVIDOR Y ERRORES RFC 9457
 # =========================================================================
 server:
   port: ${PORT:8080}
-  

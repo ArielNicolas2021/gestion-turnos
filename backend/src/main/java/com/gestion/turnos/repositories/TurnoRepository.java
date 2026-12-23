@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -190,4 +191,18 @@ public interface TurnoRepository extends JpaRepository<Turno, Long> {
             )
       """)
   int expirarTurnosImpagosVencidos(LocalDateTime limiteCreacion, LocalDateTime ahora);
+
+  @Query("""
+      SELECT t FROM Turno t
+      JOIN FETCH t.comercio
+      JOIN FETCH t.cliente
+      JOIN FETCH t.servicio
+      JOIN FETCH t.profesional
+      WHERE t.estado = com.gestion.turnos.models.enums.EstadoTurno.CONFIRMADO
+        AND t.recordatorioEnviado = false
+        AND t.fecha BETWEEN :fechaDesde AND :fechaHasta
+      """)
+  List<Turno> findPendientesRecordatorio(
+      @Param("fechaDesde") LocalDate fechaDesde,
+      @Param("fechaHasta") LocalDate fechaHasta);
 }

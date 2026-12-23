@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { adminAgendaService } from '../../services/adminAgendaService';
 import { profesionalService } from '../../services/profesionalService';
+import { buildWhatsappResendUrl } from '../../utils/whatsapp';
 
 const getTodayIsoLocal = () => {
   const now = new Date();
@@ -466,6 +467,46 @@ export default function DailyAgendaPage() {
                         )}
                       </div>
                     )}
+                    {(() => {
+                      const recordatorioEnviado = Boolean(
+                        selectedTurnoDetalle.recordatorioEnviado ??
+                        selectedTurnoDetalle.notificacionRecordatorioEnviada
+                      );
+                      const telefonoCliente =
+                        selectedTurnoDetalle.telefonoWhatsapp || selectedTurnoDetalle.clienteTelefono || '';
+
+                      return (
+                        <div className="pt-2 border-t border-border-subtle space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-text-secondary">Recordatorio 24 hs</span>
+                            {recordatorioEnviado ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full border bg-emerald-950/60 border-emerald-500/40 text-emerald-300">
+                                Recordatorio enviado ✓
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full border bg-amber-950/60 border-gold-primary/50 text-gold-primary">
+                                Pendiente
+                              </span>
+                            )}
+                          </div>
+
+                          {telefonoCliente && (
+                            <a
+                              href={buildWhatsappResendUrl({
+                                telefono: telefonoCliente,
+                                turno: selectedTurnoDetalle,
+                                origin: window.location.origin,
+                              })}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-bg-elevated hover:border-emerald-500/60 border border-border-subtle text-emerald-300 font-semibold text-xs transition-colors"
+                            >
+                              Reenviar link por WhatsApp
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Acciones rápidas desde el modal si sigue pendiente/confirmado */}

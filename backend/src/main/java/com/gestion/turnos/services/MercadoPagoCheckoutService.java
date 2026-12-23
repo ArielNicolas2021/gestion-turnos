@@ -34,8 +34,8 @@ public class MercadoPagoCheckoutService {
   private final String backendBaseUrl;
 
   public MercadoPagoCheckoutService(
-      @Value("${app.urls.frontend-base:https://undertook-culminate-rename.ngrok-free.dev/}") String frontendBaseUrl,
-      @Value("${app.urls.backend-base:https://undertook-culminate-rename.ngrok-free.dev/}") String backendBaseUrl) {
+      @Value("${app.urls.frontend-base}") String frontendBaseUrl,
+      @Value("${app.urls.backend-base}") String backendBaseUrl) {
     this.frontendBaseUrl = normalizarUrl(frontendBaseUrl);
     this.backendBaseUrl = normalizarUrl(backendBaseUrl);
     log.info("MercadoPagoCheckoutService inicializado -> frontendBaseUrl={}, backendBaseUrl={}",

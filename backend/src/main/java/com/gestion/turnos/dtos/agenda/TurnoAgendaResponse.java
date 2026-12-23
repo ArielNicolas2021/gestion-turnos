@@ -1,9 +1,10 @@
 package com.gestion.turnos.dtos.agenda;
 
-import com.gestion.turnos.models.TransaccionSena;
+import com.gestion.turnos.models.Transaccion;
 import com.gestion.turnos.models.Turno;
 import com.gestion.turnos.models.enums.EstadoPago;
 import com.gestion.turnos.models.enums.EstadoTurno;
+import com.gestion.turnos.utils.WhatsAppLinkBuilder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -35,8 +36,10 @@ public record TurnoAgendaResponse(
     String clienteNombre,
     String clienteTelefono,
     Integer clienteAsistencias,
-    Integer clienteAusencias) {
-  public static TurnoAgendaResponse fromEntity(Turno turno, TransaccionSena transaccion) {
+    Integer clienteAusencias,
+    boolean recordatorioEnviado,
+    String whatsappReenvioUrl) {
+  public static TurnoAgendaResponse fromEntity(Turno turno, Transaccion transaccion, String frontendBaseUrl) {
     return new TurnoAgendaResponse(
         turno.getId(),
         turno.getFecha(),
@@ -51,11 +54,13 @@ public record TurnoAgendaResponse(
         turno.getServicio().getDuracionMinutos(),
         turno.getServicio().getPrecioTotal(),
         turno.getServicio().getMontoSena(),
-        transaccion != null ? transaccion.getEstadoPago() : null,
+        transaccion != null ? transaccion.getEstado() : null,
         turno.getCliente().getId(),
         turno.getCliente().getNombreCompleto(),
         turno.getCliente().getTelefonoWhatsapp(),
         turno.getCliente().getTotalAsistencias(),
-        turno.getCliente().getTotalAusencias());
+        turno.getCliente().getTotalAusencias(),
+        Boolean.TRUE.equals(turno.getRecordatorioEnviado()),
+        WhatsAppLinkBuilder.construirLinkReenvio(turno, frontendBaseUrl));
   }
 }
